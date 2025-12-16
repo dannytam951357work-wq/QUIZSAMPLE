@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-HK">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>街站QR小遊戲</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Noto Sans HK","PingFang HK",sans-serif;max-width:720px;margin:0 auto;padding:18px;line-height:1.5}
+    .card{border:1px solid #ddd;border-radius:14px;padding:16px;margin:12px 0;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+    button{padding:10px 14px;border-radius:12px;border:1px solid #bbb;background:#fff;cursor:pointer}
+    button.primary{border:none;background:#111;color:#fff}
+    .muted{color:#666;font-size:14px}
+    .choice{display:block;width:100%;text-align:left;margin:10px 0}
+    .row{display:flex;gap:10px;flex-wrap:wrap}
+    .pill{display:inline-block;padding:6px 10px;border-radius:999px;background:#f2f2f2;font-size:13px}
+    input{padding:10px 12px;border-radius:12px;border:1px solid #bbb;width:100%}
+    .ok{color:#0a7a2f;font-weight:700}
+    .bad{color:#b00020;font-weight:700}
+  </style>
+</head>
+<body>
+  <h1>🎯 街站 QR 小遊戲</h1>
+  <p class="muted">完成 3 題小問答即可獲得「完成碼」，向工作員出示即可換領小禮物/抽獎一次。</p>
+
+  <div id="app" class="card"></div>
+
+  <script>
+    // 你可以改成你中心想宣傳的內容
+    const QUESTIONS = [
+      {
+        q: "青洲社區中心常見服務對象包括？",
+        choices: ["只限小朋友", "家庭、長者等多元對象", "只限會員", "只限學生"],
+        a: 1
+      },
+      {
+        q: "參加親子活動的好處係？",
+        choices: ["增加親子相處與溝通", "一定令考試高分", "保證所有問題消失", "完全冇用"],
+        a: 0
+      },
+      {
+        q: "街站宣傳最重要係？",
+        choices: ["只派單張", "提供清晰資訊＋互動體驗", "愈多人排隊愈好", "只影相打卡"],
+        a: 1
+      }
+    ];
+
+    // 產生「完成碼」：短、易讀、避免0/O混淆
+    function makeCode() {
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let s = "";
+      for (let i = 0; i < 6; i++) s += alphabet[Math.floor(Math.random() * alphabet.length)];
+      return "QZ-" + s; // 你可改前綴
+    }
+
+    const state = {
+      step: "start",
+      idx: 0,
+      correct: 0,
+      name: "",
+      code: ""
+    };
+
+    const app = document.getElementById("app");
+
+    function renderStart() {
+      app.innerHTML = `
+        <h2>開始遊戲</h2>
+        <p class="muted">輸入暱稱（方便現場核對/抽獎登記），然後開始。</p>
+        <div class="card" style="border:none;box-shadow:none;padding:0;margin:0">
+          <label class="pill">你的暱稱</label>
+          <input id="name" placeholder="例如：Danny / 小明 / 阿欣" maxlength="20" />
+          <div class="row" style="margin-top:12px">
+            <button class="primary" id="go">開始</button>
+            <button id="demo">略過暱稱</button>
+          </div>
+        </div>
+      `;
+      document.getElementById("go").onclick = () => {
+        const v = document.getElementById("name").value.trim();
+        if (!v) return alert("請輸入暱稱（或按『略過暱稱』）");
+        state.name = v;
+        state.step = "quiz";
+        renderQuiz();
+      };
+      document.getElementById("demo").onclick = () => {
+        state.name = "參加者";
+        state.step = "quiz";
+        renderQuiz();
+      };
+    }
+
+    function renderQuiz() {
+      const total = QUESTIONS.length;
+      const item = QUESTIONS[state.idx];
+
+      app.innerHTML = `
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div class="pill">👤 ${escapeHtml(state.name)}</div>
+          <div class="pill">題目 ${state.idx + 1} / ${total}</div>
+        </div>
+        <h2 style="margin-top:12px">${escapeHtml(item.q)}</h2>
+        <div id="choices"></div>
+        <p class="muted">提示：答完會即時顯示結果。</p>
+      `;
+
+      const box = document.getElementById("choices");
+      item.choices.forEach((c, i) => {
+        const btn = document.createElement("button");
+        btn.className = "choice";
+        btn.textContent = c;
+        btn.onclick = () => onAnswer(i);
+        box.appendChild(btn);
+      });
+    }
+
+    function onAnswer(i) {
+      const item = QUESTIONS[state.idx];
+      const ok = i === item.a;
+      if (ok) state.correct++;
+
+      app.innerHTML = `
+        <h2>${ok ? "✅ 答對！" : "❌ 答錯了"}</h2>
+        <p>${escapeHtml(item.q)}</p>
+        <p class="${ok ? "ok" : "bad"}">${ok ? "做得好！" : "正確答案係：「" + escapeHtml(item.choices[item.a]) + "」"}</p>
+        <div class="row">
+          <button class="primary" id="next">${state.idx + 1 === QUESTIONS.length ? "完成並獲得完成碼" : "下一題"}</button>
+        </div>
+        <p class="muted">目前分數：${state.correct} / ${QUESTIONS.length}</p>
+      `;
+
+      document.getElementById("next").onclick = () => {
+        state.idx++;
+        if (state.idx >= QUESTIONS.length) {
+          state.step = "done";
+          state.code = makeCode();
+          renderDone();
+        } else {
+          renderQuiz();
+        }
+      };
+    }
+
+    function renderDone() {
+      const total = QUESTIONS.length;
+      app.innerHTML = `
+        <h2>🎉 完成！</h2>
+        <p>👤 ${escapeHtml(state.name)}</p>
+        <p>✅ 得分：<b>${state.correct} / ${total}</b></p>
+        <div class="card">
+          <p class="muted">向工作員出示以下「完成碼」即可換領/抽獎：</p>
+          <h1 style="letter-spacing:2px;margin:8px 0">${state.code}</h1>
+          <p class="muted">（建議截圖保存）</p>
+        </div>
+        <div class="row">
+          <button id="again">再玩一次</button>
+        </div>
+      `;
+      document.getElementById("again").onclick = () => {
+        state.step="start"; state.idx=0; state.correct=0; state.code="";
+        renderStart();
+      };
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({
+        "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+      }[s]));
+    }
+
+    renderStart();
+  </script>
+</body>
+</html>
