@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Number Runner</title>
+  <style>
+    :root{--text:#eaf0ff;--muted:#94a3b8;}
+    *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,"Noto Sans TC",Arial;}
+    body{margin:0;background:linear-gradient(180deg,#050812,#0b1220);color:var(--text);overflow:hidden;}
+    header{
+      position:fixed;left:0;right:0;top:0;z-index:5;
+      padding:10px 12px;display:flex;gap:10px;align-items:center;justify-content:space-between;
+      background:rgba(8,12,22,.72);backdrop-filter: blur(8px);
+      border-bottom:1px solid rgba(255,255,255,.08);
+    }
+    .left{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    .title{font-weight:800}
+    .badge{padding:6px 10px;border-radius:999px;font-size:12px;color:var(--muted);
+      border:1px solid rgba(255,255,255,.10);background:rgba(255,255,255,.05);}
+    .right{display:flex;gap:8px;align-items:center;}
+    button{
+      cursor:pointer;border:1px solid rgba(255,255,255,.12);
+      background:rgba(255,255,255,.06);color:var(--text);
+      padding:8px 10px;border-radius:12px;font-weight:700;
+    }
+    button:active{transform:translateY(1px)}
+    .pill{display:inline-block;padding:3px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.12);color:var(--muted);font-size:12px}
+
+    .hud{
+      position:fixed;left:0;right:0;top:52px;z-index:5;
+      display:flex;justify-content:center;pointer-events:none;
+    }
+    .hudInner{
+      width:min(980px,100%);padding:10px 12px;display:flex;gap:10px;justify-content:space-between;align-items:center;
+    }
+    .card{
+      pointer-events:none;
+      padding:8px 10px;border-radius:14px;
+      background:rgba(17,27,46,.72);border:1px solid rgba(255,255,255,.10);
+      box-shadow:0 18px 35px rgba(0,0,0,.25);
+      font-size:13px;color:#dbe7ff;
+      white-space:nowrap;
+    }
+    .muted{color:var(--muted)}
+    canvas{display:block;width:100vw;height:100vh;}
+    .overlay{
+      position:fixed;inset:0;display:none;place-items:center;z-index:20;
+      background:rgba(0,0,0,.58);backdrop-filter: blur(6px);
+      padding:18px;
+    }
+    .modal{
+      width:min(560px,100%);background:rgba(17,27,46,.92);border:1px solid rgba(255,255,255,.12);
+      border-radius:18px;padding:16px 16px 14px;
+      box-shadow:0 24px 60px rgba(0,0,0,.35);
+    }
+    .modal h2{margin:0 0 6px;font-size:18px}
+    .modal p{margin:8px 0;color:var(--muted);line-height:1.6}
+    .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+    .hint{font-size:12px;color:var(--muted);line-height:1.55}
+  </style>
+</head>
+<body>
+<header>
+  <div class="left">
+    <div class="title">Number Runner</div>
+    <div class="badge">由頂落｜一次一格｜增益要碰到｜減益到底/撞到扣ATK｜每關 75% 出 1 次 BOSS</div>
+  </div>
+  <div class="right">
+    <span class="pill" id="statusPill">進行中</span>
+    <button id="restartBtn" title="R">重開</button>
+  </div>
+</header>
+
+<div class="hud">
+  <div class="hudInner">
+    <div class="card">ATK：<b id="atkTxt">1</b> <span class="muted">（每發威力：<b id="powTxt">1</b>）</span></div>
+    <div class="card">關卡：<b id="stageTxt">1</b> / 5　<span class="muted">波次：</span><b id="waveTxt">1</b></div>
+    <div class="card">距離：<b id="distTxt">0%</b>　<span class="muted">本關BOSS：</span><b id="bossTxt">未出</b></div>
+  </div>
+</div>
+
+<canvas id="cv"></canvas>
+
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <h2 id="endTitle">遊戲結束</h2>
+    <p id="endDesc">—</p>
+    <div class="row">
+      <button id="playAgainBtn">再玩一次</button>
+      <button id="closeBtn">關閉提示</button>
+    </div>
+    <p class="hint">
+      <b>操作</b><br/>
+      手機：點左/右半邊切跑道（射擊自動）<br/>
+      電腦：← → 切跑道；R 重開
+    </p>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+
+  const atkTxt = document.getElementById('atkTxt');
+  const powTxt = document.getElementById('powTxt');
+  const stageTxt = document.getElementById('stageTxt');
+  const waveTxt = document.getElementById('waveTxt');
+  const distTxt = document.getElementById('distTxt');
+  const bossTxt = document.getElementById('bossTxt');
+  const statusPill = document.getElementById('statusPill');
+
+  const overlay = document.getElementById('overlay');
+  const endTitle = document.getElementById('endTitle');
+  const endDesc = document.getElementById('endDesc');
+  const restartBtn = document.getElementById('restartBtn');
+  const playAgainBtn = document.getElementById('playAgainBtn');
+  const closeBtn = document.getElementById('closeBtn');
+
+  const DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  function resize() {
+    cv.width = Math.floor(window.innerWidth * DPR);
+    cv.height = Math.floor(window.innerHeight * DPR);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const clamp = (v,a,b)=>Math.max(a,Math.min(b,v));
+  const lerp = (a,b,t)=>a+(b-a)*t;
+  const randInt=(a,b)=>Math.floor(a+Math.random()*(b-a+1));
+  const chance=(p)=>Math.random()<p;
+
+  // ===== Road geometry =====
+  function roadRect(){
+    const w=cv.width,h=cv.height;
+    const top = Math.floor(h*0.20);
+    const bottom = Math.floor(h*0.93);
+    const left = Math.floor(w*0.12);
+    const right = Math.floor(w*0.88);
+    return {left,right,top,bottom,width:right-left,height:bottom-top};
+  }
+  const LANES = 2;
+  function laneX(lane){
+    const r=roadRect();
+    const laneW=r.width/LANES;
+    return r.left + laneW*(lane+0.5);
+  }
+  function playerY(){
+    const r=roadRect();
+    return r.bottom - r.height*0.08;
+  }
+
+  // ===== Bullet stream look (visual only) =====
+  const tierColors = [
+    "rgba(255,215,0,.95)",
+    "rgba(255,140,0,.95)",
+    "rgba(255, 80,180,.95)",
+    "rgba( 80,220,255,.95)",
+    "rgba(140,255,120,.95)",
+  ];
+  function bulletStyleFromAtk(atk){
+    if (atk <= 0) return {lines:0, color:"rgba(255,255,255,.75)", thickness:2*DPR, dash: [10*DPR, 12*DPR]};
+    if (atk <= 50){
+      const lines = Math.floor((atk-1)/10) + 1; // 1..5
+      return {lines, color:"rgba(255,255,255,.85)", thickness:2*DPR, dash: [10*DPR, 12*DPR]};
+    }
+    const tier = Math.floor((atk-1)/50) - 1;
+    const color = tierColors[clamp(tier,0,tierColors.length-1)];
+    const thickness = (2 + clamp(tier,0,5)*0.6) * DPR;
+    return {lines:1, color, thickness, dash: [12*DPR, 14*DPR]};
+  }
+
+  // ===== Rules =====
+  const STAGES = 5;
+  const STAGE_LEN = 1400;              // 進度用（不影響方格位置）
+  const BASE_SPEED = 240;
+  const SPEED_RAMP = 18;
+
+  const FIRE_RATE = 7.5;
+  const BULLET_SPEED = 1600;
+  const BULLET_LIFE = 0.70;
+
+  // 方格尺寸（畫面座標）
+  const BOX_W = 280*DPR;
+  const BOX_H = 200*DPR;
+
+  // ===== State =====
+  let running = true;
+  const state = {
+    atk: 1,
+    stage: 1,
+    stageProgress: 0,
+    wave: 1,
+
+    laneTarget: 0,
+    laneT: 0,
+
+    boxes: [],
+
+    fireCd: 0,
+    bullets: [],
+
+    t: 0,
+
+    // ✅ 每關一次 BOSS
+    stageBossSpawned: false,
+    bossMode: false,
+  };
+
+  function speed(){
+    return BASE_SPEED + (state.stage-1)*SPEED_RAMP;
+  }
+
+  function bulletPower(){
+    // 平衡：每發威力 = ⌊√ATK⌋
+    return Math.max(1, Math.floor(Math.sqrt(Math.max(1, state.atk))));
+  }
+
+  // ===== UI =====
+  function updateUI(){
+    atkTxt.textContent = String(state.atk);
+    powTxt.textContent = String(bulletPower());
+    stageTxt.textContent = String(state.stage);
+    waveTxt.textContent = String(state.wave);
+
+    const total = STAGES * STAGE_LEN;
+    const overall = (state.stage-1)*STAGE_LEN + state.stageProgress;
+    distTxt.textContent = clamp(Math.floor((overall/total)*100),0,100) + "%";
+    bossTxt.textContent = state.stageBossSpawned ? "已出" : "未出";
+  }
+
+  function endGame(win){
+    running = false;
+    statusPill.textContent = win ? "通關" : "失敗";
+    endTitle.textContent = win ? "通關成功！" : "ATK 歸零";
+    endDesc.textContent = win
+      ? `你完成 5 關！最終 ATK：${state.atk}`
+      : `你在第 ${state.stage} 關失敗。提示：減益要射到 0；增益要親自撞到才會加 ATK。`;
+    overlay.style.display = "grid";
+  }
+
+  function reset(){
+    running = true;
+    state.atk = 1;
+    state.stage = 1;
+    state.stageProgress = 0;
+    state.wave = 1;
+
+    state.laneTarget = 0;
+    state.laneT = 0;
+
+    state.boxes = [];
+    state.fireCd = 0;
+    state.bullets = [];
+    state.t = 0;
+
+    state.stageBossSpawned = false;
+    state.bossMode = false;
+
+    overlay.style.display = "none";
+    statusPill.textContent = "進行中";
+
+    spawnNextBox();
+    updateUI();
+  }
+
+  // ===== Balance =====
+  // 普通減益：|D| ≈ ATK*(0.9~1.6)，並隨關卡/波次加壓
+  function makeDebuffMagnitude(){
+    const atk = Math.max(1, state.atk);
+    const stageFactor = 0.10 * (state.stage - 1);             // 每關 +10%
+    const waveFactor  = 0.02 * Math.min(30, state.wave - 1);  // 前 30 波每波 +2%
+
+    const kMin = 0.90 + stageFactor + waveFactor;
+    const kMax = 1.60 + stageFactor + waveFactor;
+
+    const minD = Math.max(2, Math.floor(atk * kMin));
+    const maxD = Math.max(minD + 2, Math.floor(atk * kMax));
+    return randInt(minD, maxD);
+  }
+
+  // ✅ BOSS 減益：比普通大一截，但仍可清（每關一次）
+  function makeBossDebuffMagnitude(){
+    const atk = Math.max(1, state.atk);
+
+    const stageBoost = 0.25 * (state.stage - 1); // 每關更硬
+    const kMin = 2.2 + stageBoost;
+    const kMax = 3.2 + stageBoost;
+
+    const minD = Math.max(6, Math.floor(atk * kMin));
+    const maxD = Math.max(minD + 6, Math.floor(atk * kMax));
+    return randInt(minD, maxD);
+  }
+
+  function makeBuffMagnitude(){
+    const atk = Math.max(1, state.atk);
+    const base = 1 + Math.floor((state.stage-1)*0.8);
+    const extra = Math.floor(atk*0.10);
+    return randInt(base, base + 2 + clamp(extra,0,6));
+  }
+
+  function pickLane(){
+    return chance(0.5) ? 0 : 1;
+  }
+
+  // ✅ 動態增益比例：ATK低 buff 多；ATK高 buff 少；關卡越後 buff 更少
+  function pickNextKind(){
+    const atk = Math.max(1, state.atk);
+    const atkPenalty = 0.08 * Math.log2(atk + 1);
+    const stagePenalty = 0.05 * (state.stage - 1);
+    const buffP = clamp(0.58 - atkPenalty - stagePenalty, 0.25, 0.60);
+    return chance(buffP) ? "buff" : "debuff";
+  }
+
+  // ===== Spawn one box at a time =====
+  function spawnNextBox(){
+    // ✅ 不重疊：仍有 active 就唔生成
+    if (state.boxes.some(b=>b.active)) return;
+
+    const r = roadRect();
+
+    let kind, lane, val, isBoss=false;
+
+    // ✅ 若 bossMode=true：下一個強制出 BOSS 減益（一次）
+    if (state.bossMode){
+      isBoss = true;
+      kind = "debuff";
+      lane = pickLane();
+      val = -makeBossDebuffMagnitude();
+      state.bossMode = false;
+    } else {
+      kind = pickNextKind();
+      lane = pickLane();
+      val = (kind==="buff") ? makeBuffMagnitude() : -makeDebuffMagnitude();
+    }
+
+    state.boxes.push({
+      active:true,
+      kind,
+      isBoss,
+      lane,
+      val,
+      x: laneX(lane),
+      y: r.top - (BOX_H + 30*DPR),       // ✅ 統一由最上方出
+      vy: speed() * (isBoss ? 0.68 : 0.78), // ✅ BOSS 落慢少少
+      w: isBoss ? BOX_W*1.15 : BOX_W,       // ✅ BOSS 大少少
+      h: isBoss ? BOX_H*1.10 : BOX_H,
+      flash: 0,
+    });
+
+    state.wave += 1;
+  }
+
+  // ===== Input =====
+  function setLane(l){ state.laneTarget = clamp(l,0,LANES-1); }
+  window.addEventListener('keydown', (e)=>{
+    if (e.key==="ArrowLeft") setLane(state.laneTarget-1);
+    if (e.key==="ArrowRight") setLane(state.laneTarget+1);
+    if (e.key==="r"||e.key==="R") reset();
+  });
+  window.addEventListener('pointerdown', (e)=>{
+    const mid = window.innerWidth/2;
+    setLane(e.clientX < mid ? 0 : 1);
+  }, {passive:true});
+
+  restartBtn.onclick = reset;
+  playAgainBtn.onclick = reset;
+  closeBtn.onclick = ()=> overlay.style.display="none";
+
+  // ===== Collision helpers =====
+  function rectOfBox(box){
+    return {x: box.x - box.w/2, y: box.y - box.h/2, w: box.w, h: box.h};
+  }
+  function rectOverlap(a,b){
+    return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+  }
+  // 線段(上一幀->這一幀) 與矩形相交：防高速穿透
+  function segmentHitsRect(x, y0, y1, rc){
+    const top = Math.min(y0, y1);
+    const bottom = Math.max(y0, y1);
+    return (
+      x >= rc.x &&
+      x <= rc.x + rc.w &&
+      bottom >= rc.y &&
+      top <= rc.y + rc.h
+    );
+  }
+
+  // ===== Auto fire & bullets =====
+  function fire(dt){
+    state.fireCd -= dt;
+    if (state.fireCd > 0) return;
+    state.fireCd = 1 / FIRE_RATE;
+
+    const lane = Math.round(state.laneT);
+    const x = laneX(lane);
+    const y = playerY();
+
+    state.bullets.push({
+      lane, x, y,
+      prevY: y,
+      vy: -BULLET_SPEED*DPR,
+      life: BULLET_LIFE,
+      power: bulletPower(),
+    });
+
+    // cap bullets for performance
+    if (state.bullets.length > 220) state.bullets.splice(0, state.bullets.length-220);
+  }
+
+  function updateBullets(dt){
+    for (let i=state.bullets.length-1;i>=0;i--){
+      const b = state.bullets[i];
+      b.life -= dt;
+      b.prevY = b.y;
+      b.y += b.vy * dt;
+
+      let hit = false;
+      for (const box of state.boxes){
+        if (!box.active) continue;
+        if (box.lane !== b.lane) continue;
+
+        const rc = rectOfBox(box);
+
+        // ✅ 子彈碰到方格外圍即命中，命中即停止（刪子彈）
+        if (segmentHitsRect(b.x, b.prevY, b.y, rc)){
+          if (box.val > 0){
+            box.val += b.power; // 射增益變大（但增益要碰到才生效）
+          } else if (box.val < 0){
+            box.val += b.power; // 射減益變接近 0
+            if (box.val >= 0){
+              box.val = 0;
+              box.active = false; // 減益射到0消失
+            }
+          } else {
+            box.active = false;
+          }
+          box.flash = 0.12;
+          hit = true;
+          break;
+        }
+      }
+
+      if (hit){
+        state.bullets.splice(i,1);
+        continue;
+      }
+      if (b.life <= 0 || b.y < -200*DPR){
+        state.bullets.splice(i,1);
+      }
+    }
+  }
+
+  // ===== Box updates & player interactions =====
+  function applyBoxToPlayer(box){
+    if (!box.active) return;
+    state.atk = Math.max(0, state.atk + box.val);
+    box.active = false; // ✅ 碰到即時消失（視覺確認）
+
+    if (state.atk <= 0){
+      state.atk = 0;
+      updateUI();
+      endGame(false);
+    }
+  }
+
+  function updateBoxes(dt){
+    const r = roadRect();
+
+    // player rectangle
+    const px = laneX(state.laneT);
+    const py = playerY();
+    const ps = 170*DPR;
+    const playerRect = {x:px-ps/2, y:py-ps/2, w:ps, h:ps};
+
+    for (const box of state.boxes){
+      if (!box.active) continue;
+
+      box.x = laneX(box.lane);
+      box.y += box.vy * dt;
+      if (box.flash > 0) box.flash = Math.max(0, box.flash - dt);
+
+      const sameLane = (Math.round(state.laneT) === box.lane);
+      const br = rectOfBox(box);
+
+      // ✅ 增益/減益都要「角色真的碰到」才算吃到/中到
+      if (sameLane && rectOverlap(playerRect, br)){
+        applyBoxToPlayer(box);
+        continue;
+      }
+
+      // ✅ 減益到底線未消去 => 扣 ATK
+      if (box.kind === "debuff" && (br.y + br.h) >= r.bottom){
+        applyBoxToPlayer(box);
+        continue;
+      }
+
+      // ✅ buff 到底線：錯過就消失（不懲罰）
+      if (box.kind === "buff" && br.y >= r.bottom){
+        box.active = false;
+        continue;
+      }
+    }
+
+    // 若無 active，生成下一個
+    if (!state.boxes.some(b=>b.active)){
+      spawnNextBox();
+    }
+
+    // 清理陣列
+    if (state.boxes.length > 40){
+      state.boxes = state.boxes.filter(b=>b.active);
+    }
+  }
+
+  // ===== Stage progression (Boss per stage once) =====
+  function updateStage(dt){
+    state.stageProgress += speed()*dt;
+
+    // ✅ 每關 75% 觸發一次 BOSS（只開啟 bossMode，不破壞一次一格規則）
+    if (!state.stageBossSpawned && state.stageProgress >= STAGE_LEN * 0.75){
+      state.stageBossSpawned = true;
+      state.bossMode = true; // 下一個 spawnNextBox() 會強制出 BOSS
+    }
+
+    if (state.stageProgress >= STAGE_LEN){
+      state.stage += 1;
+      if (state.stage > STAGES){
+        updateUI();
+        endGame(true);
+        return;
+      }
+      // next stage (keep ATK)
+      state.stageProgress = 0;
+      state.wave = 1;
+
+      // ✅ 重置本關Boss狀態
+      state.stageBossSpawned = false;
+      state.bossMode = false;
+
+      // 清場，重新生成
+      state.boxes = [];
+      state.bullets = [];
+      spawnNextBox();
+    }
+  }
+
+  // ===== Drawing =====
+  function roundRect(x,y,w,h,r,fill,stroke){
+    const rr=Math.min(r,w/2,h/2);
+    ctx.beginPath();
+    ctx.moveTo(x+rr,y);
+    ctx.arcTo(x+w,y,x+w,y+h,rr);
+    ctx.arcTo(x+w,y+h,x,y+h,rr);
+    ctx.arcTo(x,y+h,x,y,rr);
+    ctx.arcTo(x,y,x+w,y,rr);
+    ctx.closePath();
+    if(fill) ctx.fill();
+    if(stroke) ctx.stroke();
+  }
+
+  function drawRoad(){
+    const r=roadRect();
+    ctx.save();
+    ctx.fillStyle="rgba(255,255,255,.04)";
+    roundRect(r.left,r.top,r.width,r.height,30*DPR,true,false);
+    ctx.strokeStyle="rgba(255,255,255,.10)";
+    ctx.lineWidth=2*DPR;
+    roundRect(r.left,r.top,r.width,r.height,30*DPR,false,true);
+
+    ctx.strokeStyle="rgba(255,255,255,.08)";
+    ctx.setLineDash([14*DPR,14*DPR]);
+    ctx.lineWidth=3*DPR;
+    const midX=r.left+r.width/2;
+    ctx.beginPath();
+    ctx.moveTo(midX,r.top+20*DPR);
+    ctx.lineTo(midX,r.bottom-20*DPR);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // spawn hint line
+    ctx.save();
+    ctx.fillStyle="rgba(255,255,255,.16)";
+    ctx.fillRect(r.left+16*DPR, r.top+10*DPR, r.width-32*DPR, 2*DPR);
+    ctx.restore();
+  }
+
+  function drawBoxes(){
+    for (const box of state.boxes){
+      if (!box.active) continue;
+
+      const isBuff = box.val > 0;
+      const br = rectOfBox(box);
+
+      ctx.save();
+      const flash = box.flash > 0 ? (0.10 + 0.35*(box.flash/0.12)) : 0;
+      ctx.fillStyle = isBuff ? `rgba(120,220,160,${0.12+flash})` : `rgba(255,160,160,${0.14+flash})`;
+      ctx.strokeStyle = isBuff ? "rgba(120,220,160,.55)" : "rgba(255,160,160,.55)";
+      ctx.lineWidth = 2*DPR;
+      roundRect(br.x, br.y, br.w, br.h, 18*DPR, true, true);
+
+      // number
+      ctx.fillStyle="rgba(255,255,255,.92)";
+      ctx.textAlign="center";
+      ctx.font=`900 ${Math.floor(40*DPR)}px system-ui`;
+      const sign = box.val>0 ? "+" : "";
+      ctx.fillText(`${sign}${box.val}`, box.x, box.y + 10*DPR);
+
+      // label
+      ctx.fillStyle="rgba(255,255,255,.60)";
+      ctx.font=`700 ${Math.floor(13*DPR)}px system-ui`;
+      ctx.fillText(isBuff ? "增益（要碰到）" : "減益（射到0消失）", box.x, box.y + 52*DPR);
+
+      // boss tag
+      if (box.isBoss){
+        ctx.fillStyle="rgba(255,220,120,.95)";
+        ctx.font=`900 ${Math.floor(15*DPR)}px system-ui`;
+        ctx.fillText("BOSS", box.x, box.y - 62*DPR);
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawPlayer(){
+    const x = laneX(state.laneT);
+    const y = playerY();
+    const s = 170*DPR;
+
+    ctx.save();
+    ctx.fillStyle="rgba(180,220,255,.14)";
+    ctx.strokeStyle="rgba(180,220,255,.55)";
+    ctx.lineWidth=2*DPR;
+    roundRect(x-s/2,y-s/2,s,s,26*DPR,true,true);
+
+    ctx.fillStyle="rgba(255,255,255,.55)";
+    ctx.font=`700 ${Math.floor(12*DPR)}px system-ui`;
+    ctx.textAlign="center";
+    ctx.fillText("射手（自動射）", x, y - 52*DPR);
+
+    ctx.fillStyle="rgba(255,255,255,.95)";
+    ctx.font=`900 ${Math.floor(46*DPR)}px system-ui`;
+    ctx.fillText(String(state.atk), x, y+12*DPR);
+
+    ctx.fillStyle="rgba(255,255,255,.55)";
+    ctx.font=`700 ${Math.floor(14*DPR)}px system-ui`;
+    ctx.fillText("ATK", x, y + 52*DPR);
+
+    // gun barrel
+    ctx.strokeStyle="rgba(255,255,255,.55)";
+    ctx.lineWidth=4*DPR;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 46*DPR);
+    ctx.lineTo(x, y - 86*DPR);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawBullets(){
+    ctx.save();
+    ctx.fillStyle="rgba(255,255,255,.75)";
+    for (const b of state.bullets){
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 3.5*DPR, 0, Math.PI*2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawVisibleBulletStreams(){
+    const x = laneX(state.laneT);
+    const y0 = playerY() - 86*DPR;
+    const y1 = y0 - 240*DPR;
+
+    const style = bulletStyleFromAtk(state.atk);
+    if (style.lines <= 0) return;
+
+    ctx.save();
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = style.thickness;
+    ctx.lineCap = "round";
+
+    ctx.setLineDash(style.dash);
+    ctx.lineDashOffset = -state.t * (260*DPR);
+
+    const offsets = [-14, -7, 0, 7, 14].map(v=>v*DPR);
+    const n = clamp(style.lines,1,5);
+    for (let i=0;i<n;i++){
+      const ox = offsets[i + (5-n)];
+      ctx.beginPath();
+      ctx.moveTo(x+ox, y0);
+      ctx.lineTo(x+ox, y1);
+      ctx.stroke();
+    }
+
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  function draw(){
+    const w=cv.width,h=cv.height;
+    ctx.clearRect(0,0,w,h);
+
+    // bg glow
+    ctx.save();
+    const g=ctx.createRadialGradient(w*0.7,h*0.28,10, w*0.7,h*0.28, Math.max(w,h));
+    g.addColorStop(0,"rgba(80,140,255,.12)");
+    g.addColorStop(1,"rgba(0,0,0,0)");
+    ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+    ctx.restore();
+
+    drawRoad();
+    drawBoxes();
+    drawBullets();
+    drawPlayer();
+    drawVisibleBulletStreams();
+
+    ctx.save();
+    ctx.fillStyle="rgba(255,255,255,.65)";
+    ctx.font=`${Math.floor(12*DPR)}px system-ui`;
+    ctx.textAlign="center";
+    ctx.fillText("切跑道＝集中火力射同一路｜增益要親自碰到｜每關 75% 會出一次 BOSS", w/2, h - 22*DPR);
+    ctx.restore();
+
+    if (!running){
+      ctx.save();
+      ctx.fillStyle="rgba(0,0,0,.35)";
+      ctx.fillRect(0,0,w,h);
+      ctx.restore();
+    }
+  }
+
+  // ===== Main loop =====
+  let last = performance.now();
+  function update(dt){
+    state.t += dt;
+    state.laneT = lerp(state.laneT, state.laneTarget, 1 - Math.exp(-10*dt));
+
+    updateStage(dt);
+    fire(dt);
+    updateBullets(dt);
+    updateBoxes(dt);
+    updateUI();
+  }
+
+  function loop(now){
+    const dt = Math.min(0.033, (now-last)/1000);
+    last = now;
+    if (running) update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // init
+  reset();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
